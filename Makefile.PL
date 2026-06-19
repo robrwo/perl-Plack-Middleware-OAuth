@@ -10,7 +10,8 @@ readme_from    'lib/Plack/Middleware/OAuth.pm';
 readme_markdown_from 'lib/Plack/Middleware/OAuth.pm';
 
 requires       
-    'Plack::Middleware::Session' => 0,
+    'Plack::Middleware::Session' => 0.35,
+    'Crypt::SysRandom' => 0,
     'File::Spec'  => 0,
     'DateTime' => 0,
     'Digest::MD5' => 0,

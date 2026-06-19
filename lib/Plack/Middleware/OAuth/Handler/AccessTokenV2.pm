@@ -1,9 +1,11 @@
+use utf8;
 package Plack::Middleware::OAuth::Handler::AccessTokenV2;
 use parent qw(Plack::Middleware::OAuth::Handler);
 use URI;
 use URI::Query;
 use LWP::UserAgent;
 use Plack::Middleware::OAuth::AccessToken;
+use Plack::Session;
 use Try::Tiny;
 use JSON::Any;
 use warnings;
@@ -35,7 +37,7 @@ sub get_access_token {
 	if( $method eq 'GET' ) {
 		$uri->query_form( %args );
 		$ua_response = $ua->get( $uri );
-	} 
+	}
 	elsif( $method eq 'POST' ) {
 		$ua_response = $ua->post( $uri , \%args );
 	}
@@ -49,9 +51,9 @@ sub get_access_token {
     my %params;
 
     # we are pretty sure, the response is json format
-	if(    $content_type =~ m{json} 
-        || $content_type =~ m{javascript} 
-        || $response_content =~ m{^\{.*?\}\s*$}s ) 
+	if(    $content_type =~ m{json}
+        || $content_type =~ m{javascript}
+        || $response_content =~ m{^\{.*?\}\s*$}s )
     {
         try {
             %params = %{ JSON::Any->new->decode( $response_content ) }; # should be hashref.
@@ -59,7 +61,7 @@ sub get_access_token {
             # XXX: show exception page for this.
             die "Can not decode json: " . $_;
         };
-	} 
+	}
     else {
         try {
             my $qq = URI::Query->new( $ua_response->content );
@@ -82,12 +84,27 @@ sub get_access_token {
 
 sub run {
     my $self = $_[0];
+    my $provider = $self->provider;
+    my $env = $self->env;
+
+    # CSRF defense (RFC 6749 §10.12): the callback must carry the
+    # same `state` we issued in RequestTokenV2 and stored in the
+    # session. Mismatch / absence => login-CSRF attempt; refuse.
+    my $session = Plack::Session->new($env);
+    my $expected_state = $session->get("oauth.${provider}.state");
+    my $req_state      = $self->param('state');
+    if ( !defined($expected_state) || !defined($req_state)
+         || $expected_state ne $req_state ) {
+        return $self->render('OAuth state mismatch (login-CSRF defense).');
+    }
+    $session->remove("oauth.${provider}.state");
+
 	my $code = $self->param('code');
 
 	# https://graph.facebook.com/oauth/access_token?
 	# 	  client_id=YOUR_APP_ID&redirect_uri=YOUR_URL&
 	# 	  client_secret=YOUR_APP_SECRET&code=THE_CODE_FROM_ABOVE
-	my %args = $self->build_args($code); 
+	my %args = $self->build_args($code);
 	my $token = $self->get_access_token( $code , %args );
 
     if ( $ENV{DEBUG} } {
@@ -96,7 +113,7 @@ sub run {
         warn Dumper( $token );
     }
 
-    $self->on_error->( $self, $token ) 
+    $self->on_error->( $self, $token )
         if $token->has_error && $self->on_error;
 
 	unless( $token ) {
@@ -105,8 +122,6 @@ sub run {
     }
 
 	# register oauth args to session
-    my $env = $self->env;
-    my $provider = $self->provider;
 
     $token->register_session($env);
 
